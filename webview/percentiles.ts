@@ -5,7 +5,7 @@
 
 import { nodataValue, scalingActive, bandScales, bandOffsets, bandCount } from "./state";
 import { isAbortError } from "./helpers";
-import { setRange } from "./range";
+import { setAutoRange } from "./range";
 import { bandView, TilePixels } from "./extract";
 
 export interface PixelSample {
@@ -78,7 +78,7 @@ export async function computePercentilesForBand(bandIdx: number): Promise<void> 
     const scale = scalingActive ? (bandScales[bi] ?? 1) : 1;
     const offset = scalingActive ? (bandOffsets[bi] ?? 0) : 0;
     const range = percentileRange(samples, bi, nodataValue, scale, offset);
-    if (range) setRange(range[0], range[1]);
+    if (range) setAutoRange(range[0], range[1], "percentile");
   } catch (err) {
     if (isAbortError(err)) return;
     console.warn("[RasterEye] Could not compute percentiles:", err);

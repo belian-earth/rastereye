@@ -6,6 +6,13 @@ export const COLORMAP_NAMES = [
   "rdylbu", "rdylgn", "hot", "greys", "terrain", "coolwarm",
 ];
 
+/// Display names where capitalising the first letter is not enough.
+const LABELS: Record<string, string> = { rdylbu: "RdYlBu", rdylgn: "RdYlGn" };
+
+export function colormapLabel(name: string): string {
+  return LABELS[name] ?? name.charAt(0).toUpperCase() + name.slice(1);
+}
+
 /// Draw one colormap onto the preview canvas, sampled from the same sprite
 /// the GPU uses (256 px wide, one row per colormap), so the preview cannot
 /// drift from the rendered colours.

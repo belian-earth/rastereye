@@ -10,7 +10,7 @@ import { showError, showLoading } from "./helpers";
 import { applyMetadata, fallbackRange, hasNoGeoreference, isLerc, paletteOf } from "./metadata";
 import { ensureLercLoaded } from "./lerc";
 import { setPalette } from "./gpu-pipeline";
-import { setRange } from "./range";
+import { setAutoRange } from "./range";
 import { computePercentilesForBand } from "./percentiles";
 import { populateBandSelectors, updateControlVisibility, enablePaletteColormap } from "./ui";
 import { rebuildLayer, rerenderLayer } from "./layers";
@@ -63,7 +63,7 @@ function finishLoad(tiff: any, bounds: GeographicBounds): void {
 
   // Draw immediately with a type-based stretch, then re-emit the pipeline
   // once the real 2-98% range has been sampled.
-  setRange(...fallbackRange(tiff));
+  setAutoRange(...fallbackRange(tiff), "type");
   showLoading(false);
   rebuildLayer();
   computePercentilesForBand(state.singleBand).then(() => rerenderLayer());

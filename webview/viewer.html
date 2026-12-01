@@ -196,35 +196,213 @@
       font-weight: 500;
     }
 
-    .range-row {
-      display: flex;
-      gap: 6px;
-      align-items: center;
+    /* Colormap ramp: the ramp is the control, its ends the range. */
+    .ramp {
+      display: block;
+      width: 100%;
+      padding: 0;
+      border: 0;
+      background: none;
+      color: inherit;
+      font: inherit;
+      text-align: left;
+      cursor: pointer;
     }
-    .range-row input { flex: 1; }
-    .range-row span {
+    .ramp-head {
+      display: flex;
+      justify-content: space-between;
+      align-items: baseline;
+      gap: 8px;
+      margin-bottom: 6px;
+    }
+    #ramp-label {
       font-size: 10px;
+      font-weight: 500;
+      text-transform: uppercase;
+      letter-spacing: 0.5px;
       color: var(--text-dim);
     }
-
-    #colormap-preview {
-      width: 100%;
+    .ramp-name {
+      display: flex;
+      align-items: center;
+      gap: 3px;
+      min-width: 0;
+      color: var(--text);
+      white-space: nowrap;
+    }
+    .ramp-name #ramp-name { overflow: hidden; text-overflow: ellipsis; }
+    .ramp-chevron { flex-shrink: 0; opacity: 0.5; transition: opacity 0.15s, transform 0.2s ease; }
+    .ramp:hover .ramp-chevron { opacity: 0.9; }
+    .ramp[aria-expanded="true"] .ramp-chevron { transform: rotate(180deg); opacity: 0.9; }
+    .ramp-bar {
+      position: relative;
+      display: block;
       height: 12px;
       border-radius: 4px;
-      margin-top: 6px;
-      border: 1px solid var(--input-border);
+      overflow: hidden;
+      box-shadow: inset 0 0 0 1px var(--input-border);
+      transition: box-shadow 0.15s;
     }
+    .ramp-bar canvas {
+      display: block;
+      width: 100%;
+      height: 100%;
+    }
+    .ramp:hover .ramp-bar,
+    .ramp[aria-expanded="true"] .ramp-bar {
+      box-shadow: 0 0 0 1.5px var(--accent);
+    }
+    .ramp:focus { outline: none; }
+    .ramp:focus-visible .ramp-bar { box-shadow: 0 0 0 1.5px var(--accent); }
 
-    .checkbox-row {
-      display: flex !important;
+    /* 3-band mode: no colormap, each channel stretched over the same range. */
+    .ramp-rgb { display: none; }
+    .ramp.rgb { cursor: default; }
+    .ramp.rgb .ramp-chevron { display: none; }
+    .ramp.rgb canvas { display: none; }
+    .ramp.rgb .ramp-rgb {
+      display: flex;
+      flex-direction: column;
+      height: 100%;
+    }
+    .ramp.rgb .ramp-bar { box-shadow: inset 0 0 0 1px var(--input-border); }
+    .ramp-rgb i { flex: 1; }
+    .ramp-rgb .r { background: linear-gradient(90deg, #000, #e06060); }
+    .ramp-rgb .g { background: linear-gradient(90deg, #000, var(--accent)); }
+    .ramp-rgb .b { background: linear-gradient(90deg, #000, #6090d0); }
+
+    /* The ends read as text until hovered or focused. */
+    .ends {
+      display: flex;
+      justify-content: space-between;
       align-items: center;
       gap: 6px;
-      margin-top: 6px;
-      font-weight: normal;
+      margin-top: 4px;
+      font-variant-numeric: tabular-nums;
+    }
+    .ends .end {
+      display: flex;
+      align-items: center;
+      gap: 1px;
+      white-space: nowrap;
+    }
+    .ends .cmp { color: var(--text-dim); font-size: 10px; }
+    .ends input[type="number"] {
+      width: 6ch;
+      min-width: 0;
+      padding: 2px 3px;
+      background: none;
+      border: 1px solid transparent;
+      border-radius: 4px;
+      color: var(--text-bright);
+      font: inherit;
+      font-variant-numeric: tabular-nums;
+      -moz-appearance: textfield;
+      appearance: textfield;
+    }
+    .ends .end:last-child input { text-align: right; }
+    .ends input[type="number"]:hover {
+      background: none;
+      border-color: var(--input-border);
+    }
+    .ends input[type="number"]:focus {
+      background: var(--input-bg);
+      border-color: var(--accent);
+    }
+    .ends input::-webkit-inner-spin-button,
+    .ends input::-webkit-outer-spin-button { -webkit-appearance: none; margin: 0; }
+    .range-note {
+      font-size: 10px;
+      color: var(--text-dim);
+      cursor: default;
+    }
+    .range-reset {
+      border: 0;
+      background: none;
+      padding: 0;
+      font: inherit;
+      font-size: 10px;
+      color: var(--accent);
+      cursor: pointer;
+    }
+    .range-reset:hover { text-decoration: underline; }
+
+    /* Colormap menu, opened from the ramp (webview/palette-menu.ts). */
+    #palette-backdrop {
+      position: fixed;
+      inset: 0;
+      z-index: 190;
+    }
+    /* Only the list scrolls, so Reverse stays in view in a short window. */
+    #palette-menu {
+      position: fixed;
+      z-index: 200;
+      display: flex;
+      flex-direction: column;
+      padding: 5px;
+      font-size: 11px;
+      overflow: hidden;
+      animation: menu-in 0.12s ease-out;
+    }
+    @keyframes menu-in {
+      from { opacity: 0; transform: translateY(-3px); }
+    }
+    @media (prefers-reduced-motion: reduce) {
+      #palette-menu { animation: none; }
+    }
+    #palette-list {
+      display: grid;
+      gap: 1px;
+      min-height: 0;
+      overflow-y: auto;
+    }
+    #palette-list::-webkit-scrollbar { width: 4px; }
+    #palette-list::-webkit-scrollbar-thumb {
+      background: rgba(255,255,255,0.12);
+      border-radius: 2px;
+    }
+    #palette-list [role="option"] {
+      display: grid;
+      grid-template-columns: minmax(0, 1fr) 68px;
+      align-items: center;
+      gap: 10px;
+      padding: 4px 6px;
+      border: 0;
+      border-radius: 5px;
+      background: none;
+      color: var(--text);
+      font: inherit;
+      text-align: left;
+      cursor: pointer;
+    }
+    #palette-list [role="option"]:hover,
+    #palette-list [role="option"]:focus-visible {
+      background: var(--input-hover);
+      outline: none;
+    }
+    #palette-list [role="option"][aria-selected="true"] {
+      color: var(--text-bright);
+      box-shadow: inset 0 0 0 1.5px var(--accent);
+    }
+    #palette-list .swatch {
+      display: block;
+      width: 100%;
+      height: 10px;
+      border-radius: 3px;
+    }
+    .menu-reverse {
+      flex-shrink: 0;
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      margin-top: 4px;
+      padding: 6px 6px 2px;
+      border-top: 1px solid rgba(255,255,255,0.08);
       color: var(--text-dim);
       cursor: pointer;
     }
-    .checkbox-row input { margin: 0; }
+    .menu-reverse input { margin: 0; accent-color: var(--accent); }
+    .menu-reverse:has(input:disabled) { opacity: 0.45; cursor: default; }
 
     .hidden { display: none !important; }
 
@@ -519,26 +697,34 @@
       <select id="band-single"></select>
     </div>
 
-    <div class="control-group hidden" id="colormap-group">
-      <label>Colormap</label>
-      <select id="colormap-select"></select>
-      <canvas id="colormap-preview" width="222" height="12"></canvas>
-      <label class="checkbox-row">
-        <input type="checkbox" id="colormap-reversed">
-        <span>Reverse</span>
-      </label>
-    </div>
-
-    <div class="control-group" id="range-group">
-      <label>Value Range</label>
-      <div class="range-row">
-        <input type="number" id="min-value" step="any" value="0">
-        <span>to</span>
-        <input type="number" id="max-value" step="any" value="255">
+    <div class="control-group" id="ramp-group">
+      <button type="button" id="ramp" class="ramp" aria-controls="palette-menu">
+        <span class="ramp-head">
+          <span id="ramp-label">Colormap</span>
+          <span class="ramp-name"><span id="ramp-name"></span><svg class="ramp-chevron" width="10" height="10" viewBox="0 0 12 12" fill="none" aria-hidden="true"><path d="M3 4.5L6 7.5L9 4.5" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg></span>
+        </span>
+        <span class="ramp-bar">
+          <canvas id="colormap-preview" width="256" height="1"></canvas>
+          <span class="ramp-rgb" aria-hidden="true"><i class="r"></i><i class="g"></i><i class="b"></i></span>
+        </span>
+      </button>
+      <div class="ends" id="range-ends">
+        <span class="end"><span class="cmp">&le;</span><input type="number" id="min-value" step="any" value="0" aria-label="Range minimum: values at or below it take the first colour"></span>
+        <span id="range-note" class="range-note hidden"></span>
+        <button type="button" id="range-reset" class="range-reset hidden">Reset</button>
+        <span class="end"><span class="cmp">&ge;</span><input type="number" id="max-value" step="any" value="255" aria-label="Range maximum: values at or above it take the last colour"></span>
       </div>
-      <div class="info-text" id="data-range-info"></div>
     </div>
     </div><!-- /panel-body -->
+  </div>
+
+  <div id="palette-backdrop" class="hidden"></div>
+  <div id="palette-menu" class="glass-box hidden">
+    <div id="palette-list" role="listbox" aria-label="Colormap"></div>
+    <label class="menu-reverse">
+      <input type="checkbox" id="colormap-reversed">
+      <span>Reverse</span>
+    </label>
   </div>
 
   <div id="loading-overlay" class="fullscreen-overlay">

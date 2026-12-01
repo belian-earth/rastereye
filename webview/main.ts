@@ -10,10 +10,10 @@ import {
   state, BASEMAP_STYLES, FALLBACK_STYLE, setMap, setOverlay, setFileUrl, map, fileUrl,
 } from "./state";
 import { hideError, showError, showNotice, isAbortError } from "./helpers";
-import { updateColormapPreview, updateControlVisibility, populateColormapSelector } from "./ui";
+import { updateControlVisibility, initColormapPicker } from "./ui";
 import { rerenderLayer, rebuildLayer } from "./layers";
 import { loadFile } from "./load";
-import { updateRangeLabel } from "./range";
+import { endWidth, renderRange, resetRange, setBound } from "./range";
 import { computePercentilesForBand } from "./percentiles";
 import { initInspector, refreshInspector } from "./inspect";
 
@@ -94,44 +94,37 @@ function setupControls(): void {
       refreshInspector();
     });
 
-  document
-    .getElementById("colormap-select")!
-    .addEventListener("change", (e) => {
-      state.colormap = (e.target as HTMLSelectElement).value;
-      updateColormapPreview();
-      updateControlVisibility();
-      rerenderLayer();
-    });
-
-  document
-    .getElementById("colormap-reversed")!
-    .addEventListener("change", (e) => {
-      state.colormapReversed = (e.target as HTMLInputElement).checked;
-      updateColormapPreview();
-      rerenderLayer();
-    });
-
-  // Each input updates only its own bound. Re-parsing both would replace
+  // Each end updates only its own bound. Re-parsing both would replace
   // the untouched bound with its rounded display text.
-  const bindBound = (id: string, key: "valueMin" | "valueMax") => {
+  const bindBound = (id: string, i: 0 | 1) => {
     const input = document.getElementById(id) as HTMLInputElement;
+    input.addEventListener("input", () => {
+      input.style.width = endWidth(input.value);
+    });
     input.addEventListener("change", () => {
-      // Number.isFinite, not `|| fallback`: a typed 0 is a legitimate bound.
-      const v = parseFloat(input.value);
-      if (!Number.isFinite(v)) return;
-      state[key] = v;
-      updateRangeLabel();
-      rerenderLayer();
+      if (setBound(i, input.valueAsNumber)) rerenderLayer();
+    });
+    input.addEventListener("keydown", (e) => {
+      if (e.key === "Enter") input.blur();
+      if (e.key === "Escape") {
+        renderRange();
+        input.blur();
+      }
     });
   };
-  bindBound("min-value", "valueMin");
-  bindBound("max-value", "valueMax");
+  bindBound("min-value", 0);
+  bindBound("max-value", 1);
+
+  document.getElementById("range-reset")!.addEventListener("click", () => {
+    resetRange();
+    rerenderLayer();
+  });
 
   document.getElementById("panel-toggle")!.addEventListener("click", () => {
     document.getElementById("panel")!.classList.toggle("collapsed");
   });
 
-  populateColormapSelector();
+  initColormapPicker(rerenderLayer);
 }
 
 // ---------------------------------------------------------------------------
