@@ -11,7 +11,7 @@ import {
 } from "./state";
 import { hideError, showError, showNotice, isAbortError } from "./helpers";
 import { updateControlVisibility, initColormapPicker } from "./ui";
-import { rerenderLayer, rebuildLayer } from "./layers";
+import { rerenderLayer, rebuildLayer, bandsInstant } from "./layers";
 import { loadFile } from "./load";
 import { endWidth, renderRange, resetRange, setBound } from "./range";
 import { computeAutoRange } from "./percentiles";
@@ -90,7 +90,7 @@ function setupControls(): void {
     if (b === state.singleBand) return;
     state.singleBand = b;
     void bandsChanged();
-  });
+  }, bandsInstant);
 
   document.getElementById("range-scope")!.addEventListener("click", async () => {
     state.rangeScope = state.rangeScope === "all" ? "band" : "all";

@@ -2,6 +2,7 @@ import { describe, it, expect } from "vitest";
 import {
   NODATA_SENTINEL,
   extractBand,
+  extractBands,
   extractRgba,
   tilePixels,
 } from "../webview/extract";
@@ -160,5 +161,27 @@ describe("tilePixels with packed band-sequential data", () => {
     });
     expect(spp).toBe(1);
     expect(px.bands![0]).toBe(band);
+  });
+});
+
+describe("extractBands", () => {
+  /// The sentinel as a float32 array holds it.
+  const ND = Math.fround(NODATA_SENTINEL);
+
+  it("lays the bands out one after another, with scale, offset and nodata applied per band", () => {
+    // Two pixels, three bands, pixel-interleaved.
+    const px = { data: Float32Array.of(1, 10, 100, -9999, 20, 200) };
+    const out = extractBands(px, 2, 3, -9999, (b) => (b === 2 ? [0.5, 1] : [1, 0]));
+    expect(Array.from(out)).toEqual([
+      1, ND, // band 0
+      10, 20, // band 1
+      51, 101, // band 2, scaled
+    ]);
+  });
+
+  it("marks masked pixels as nodata in every band", () => {
+    const px = { bands: [Float32Array.of(1, 2), Float32Array.of(3, 4)] };
+    const out = extractBands(px, 2, 2, null, () => [1, 0], Uint8Array.of(255, 0));
+    expect(Array.from(out)).toEqual([1, ND, 3, ND]);
   });
 });

@@ -4,9 +4,10 @@
 /// control serves a stack of unrelated bands, where the list and the steppers
 /// do most of the work.
 ///
-/// The name and the slider follow the pointer at once; the raster follows
-/// once the slider comes to rest, so dragging across many bands does not
-/// start a load for each one.
+/// The name and the slider follow the pointer at once. Where a band change
+/// draws at once (`live`), the raster follows too; where it loads new tiles,
+/// the raster follows once the slider comes to rest, so dragging across many
+/// bands does not start a load for each one.
 
 import { createListMenu, type ListMenu } from "./list-menu";
 
@@ -19,20 +20,24 @@ let count = 0;
 let shown = 0;
 let label: (b: number) => string = (b) => `Band ${b + 1}`;
 let onChange: (b: number) => void = () => {};
+let live: () => boolean = () => false;
 let settle: ReturnType<typeof setTimeout> | undefined;
 let menu: ListMenu | null = null;
 
 const el = <T extends HTMLElement = HTMLElement>(id: string) =>
   document.getElementById(id) as T;
 
-/// Wire the control once. `change` is called with each band chosen.
-export function initBandControl(change: (b: number) => void): void {
+/// Wire the control once. `change` is called with each band chosen;
+/// `isLive` says whether a band change draws at once.
+export function initBandControl(change: (b: number) => void, isLive: () => boolean = () => false): void {
   onChange = change;
+  live = isLive;
   const slider = el<HTMLInputElement>("band-slider");
   slider.addEventListener("input", () => {
     show(slider.valueAsNumber);
     clearTimeout(settle);
-    settle = setTimeout(() => commit(shown), SETTLE_MS);
+    if (live()) commit(shown);
+    else settle = setTimeout(() => commit(shown), SETTLE_MS);
   });
   el("band-prev").addEventListener("click", () => choose(shown - 1));
   el("band-next").addEventListener("click", () => choose(shown + 1));

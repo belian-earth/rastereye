@@ -4,6 +4,11 @@
 /// textures with GDAL scale/offset baked in on CPU during extraction, then
 /// nodata-filter / rescale / (colormap or composite) on the GPU. Colormap,
 /// range, and opacity changes don't trigger any CPU work on cached tiles.
+///
+/// Where a tile's bands fit in a texture array (fitsBandArray), each tile
+/// holds every band and the pipeline picks the bands on screen, so band and
+/// mode changes are a re-render too. Otherwise a tile holds only the bands
+/// on screen, and a band change loads new tiles.
 
 import { COGLayer, COGSource } from "@developmentseed/deck.gl-geotiff";
 import type { GeographicBounds } from "@developmentseed/deck.gl-raster";
@@ -11,8 +16,8 @@ import { DecoderPool } from "@developmentseed/geotiff";
 import { state, overlay } from "./state";
 import { showError, isAbortError } from "./helpers";
 import {
-  buildBandTexture, buildRgbaBandsTexture,
-  buildSinglebandPipeline, build3bandPipeline,
+  buildBandTexture, buildRgbaBandsTexture, buildBandArrayTexture, fitsBandArray,
+  buildSinglebandPipeline, build3bandPipeline, sampleTexture, sampleBandArray,
   getColormapTexture,
 } from "./gpu-pipeline";
 import { tilePixels } from "./extract";
@@ -61,6 +66,8 @@ interface Slot {
 /// flashes an empty map.
 let shown: Slot | null = null;
 let pending: Slot | null = null;
+/// Whether tiles hold every band as a texture array.
+let bandArrays = false;
 let layerVersion = 0;
 let tileErrorShown = false;
 let colormapTexture: any = null;
@@ -92,7 +99,8 @@ export async function loadTiled(tiff: any): Promise<GeographicBounds> {
     getDecoderPool(),
   ));
   setSampleProvider(() => sampleTiles(tiff));
-  setRenderer({ rerender: rerenderTiledLayer, rebuild: rebuildLayer });
+  bandArrays = fitsBandArray(tiff.tileWidth, tiff.tileHeight, tiff.count ?? 1);
+  setRenderer({ rerender: rerenderTiledLayer, rebuild: rebuildLayer, instantBands: bandArrays });
   return cogSource.geographicBounds;
 }
 
@@ -180,9 +188,11 @@ function makeCOGLayerProps(slot: Slot): any {
         const mask = tile.array.mask;
         const is3band = slot.mode === "3band";
 
-        const texture = typeof slot.bands === "number"
-          ? buildBandTexture(options.device, px, w, h, spp, slot.bands, mask)
-          : buildRgbaBandsTexture(options.device, px, w, h, spp, ...slot.bands, mask);
+        const texture = bandArrays
+          ? buildBandArrayTexture(options.device, px, w, h, spp, mask)
+          : typeof slot.bands === "number"
+            ? buildBandTexture(options.device, px, w, h, spp, slot.bands, mask)
+            : buildRgbaBandsTexture(options.device, px, w, h, spp, ...slot.bands, mask);
 
         // A tile superseded while it decoded (pan, zoom, or a rebuild) must
         // not hand its texture to a layer that will never unload it.
@@ -191,6 +201,9 @@ function makeCOGLayerProps(slot: Slot): any {
           throw new DOMException("Tile superseded", "AbortError");
         }
         gen.textures.add(texture);
+        if (bandArrays) {
+          return { width: w, height: h, byteLength: w * h * 4 * spp, texture, mode: "array" };
+        }
         return is3band
           ? { width: w, height: h, byteLength: w * h * 16, texture, mode: "3band" }
           : { width: w, height: h, byteLength: w * h * 4, texture };
@@ -210,21 +223,32 @@ function makeCOGLayerProps(slot: Slot): any {
     },
 
     renderTile: (td: any) => {
-      if (!td.texture) return null;
-      if (td.mode === "3band") {
-        return { renderPipeline: build3bandPipeline(td.texture) };
-      }
+      if (!td?.texture) return null;
+      // A band array draws whichever mode is current; a single-band or RGBA
+      // texture draws the mode it was built for.
+      const array = td.mode === "array";
+      const composite = array ? state.renderMode === "3band" : td.mode === "3band";
+      const sample = array ? sampleBandArray(td.texture) : sampleTexture(td.texture);
+      if (composite) return { renderPipeline: build3bandPipeline(sample) };
       if (colormapTexture) {
         return {
-          renderPipeline: buildSinglebandPipeline(td.texture, colormapTexture),
+          renderPipeline: buildSinglebandPipeline(sample, colormapTexture, td.texture.device),
         };
       }
       return null;
     },
 
+    // Bound the tile cache in bytes: a band array tile is many times the
+    // size of a single-band one. Tiles in view are never evicted.
+    maxCacheByteSize: bandArrays ? 256 * 1024 * 1024 : null,
+
     updateTriggers: {
       renderTile: [
         state.renderMode,
+        state.singleBand,
+        state.bandR,
+        state.bandG,
+        state.bandB,
         state.colormap,
         state.colormapReversed,
         state.valueMin,
@@ -258,6 +282,11 @@ function promote(): void {
 /// earlier change is dropped, as nothing will show it now.
 export function rebuildLayer(): void {
   if (!cogSource) return;
+  // Tiles holding every band only need the pipeline re-emitted.
+  if (bandArrays && shown) {
+    drawLayers();
+    return;
+  }
   if (pending) retire(pending.gen);
   layerVersion++;
   const slot: Slot = {

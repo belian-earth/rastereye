@@ -99,7 +99,8 @@ export async function loadStrip(tiff: any): Promise<GeographicBounds> {
     spp,
     pixelCount: displayWidth * displayHeight,
   }]);
-  setRenderer({ rerender: renderStrip, rebuild: renderStrip });
+  // Every band is in memory, so a band change only builds one texture.
+  setRenderer({ rerender: renderStrip, rebuild: renderStrip, instantBands: true });
 
   const [minX, minY, maxX, maxY] = tiff.bbox;
   const [west, south, east, north] = geographicBounds(

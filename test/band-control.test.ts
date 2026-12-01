@@ -53,6 +53,15 @@ describe("band control", () => {
     expect(chosen).toEqual([3]);
   });
 
+  it("chooses each band as the slider moves when a band change draws at once", () => {
+    document.body.innerHTML = BODY;
+    initBandControl((b) => chosen.push(b), () => true);
+    setBands(YEARS.length, (b) => YEARS[b]);
+    drag(1);
+    drag(2);
+    expect(chosen).toEqual([1, 2]);
+  });
+
   it("steps one band at a time, stopping at the ends", () => {
     ($("band-next") as HTMLButtonElement).click();
     ($("band-next") as HTMLButtonElement).click();
