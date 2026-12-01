@@ -661,14 +661,6 @@
     </div>
 
     <div class="control-group">
-      <label>Opacity</label>
-      <div class="slider-row">
-        <input type="range" id="opacity-slider" min="0" max="1" step="0.01" value="1" style="--pct:100%">
-        <span id="opacity-value">100%</span>
-      </div>
-    </div>
-
-    <div class="control-group">
       <label>Render Mode</label>
       <select id="mode-select">
         <option value="singleband" selected>Single Band</option>
@@ -713,6 +705,14 @@
         <span id="range-note" class="range-note hidden"></span>
         <button type="button" id="range-reset" class="range-reset hidden">Reset</button>
         <span class="end"><span class="cmp">&ge;</span><input type="number" id="max-value" step="any" value="255" aria-label="Range maximum: values at or above it take the last colour"></span>
+      </div>
+    </div>
+
+    <div class="control-group">
+      <label>Opacity</label>
+      <div class="slider-row">
+        <input type="range" id="opacity-slider" min="0" max="1" step="0.01" value="1" style="--pct:100%">
+        <span id="opacity-value">100%</span>
       </div>
     </div>
     </div><!-- /panel-body -->
