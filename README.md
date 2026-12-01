@@ -17,6 +17,7 @@ Quick GeoTIFF viewer for VS Code and Positron. Click a `.tif` file, see it on a 
 - Single band with colormaps (Viridis, Magma, Inferno, Plasma, Turbo, Spectral, and more), chosen by clicking the colour ramp
 - 3-band composites (assign any band to R, G, B)
 - Auto 2nd/98th percentile stretch; type over either end of the ramp to set it by hand
+- Slide or step through the bands; stretch each band on its own or all bands alike, so a stack of years keeps one colour scale (bands named by year default to the latter)
 - Scale/offset and band description metadata from GDAL tags
 - Base layers: Light, Dark, OpenStreetMap (OpenFreeMap vector tiles, no API key), Satellite (Esri)
 - Click any cell for a popup of its values in every band (raw and scaled), with row/col and coordinates

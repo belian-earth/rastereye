@@ -5,13 +5,15 @@ import { GeoTIFF } from "@developmentseed/geotiff";
 import { DEFAULT_RANGE_READER } from "@developmentseed/deck.gl-raster";
 import type { GeographicBounds } from "@developmentseed/deck.gl-raster";
 import { DEFAULT_CONCURRENCY_LIMITER } from "@developmentseed/deck.gl-geotiff";
-import { state, map, bandCount } from "./state";
+import { state, map, bandCount, bandNames } from "./state";
 import { showError, showLoading } from "./helpers";
-import { applyMetadata, fallbackRange, hasNoGeoreference, isLerc, paletteOf } from "./metadata";
+import {
+  applyMetadata, fallbackRange, hasNoGeoreference, isLerc, looksLikeTimeSeries, paletteOf,
+} from "./metadata";
 import { ensureLercLoaded } from "./lerc";
 import { setPalette } from "./gpu-pipeline";
 import { setAutoRange } from "./range";
-import { computePercentilesForBand } from "./percentiles";
+import { computeAutoRange } from "./percentiles";
 import { populateBandSelectors, updateControlVisibility, enablePaletteColormap } from "./ui";
 import { rebuildLayer, rerenderLayer } from "./layers";
 import { loadTiled } from "./tiled";
@@ -59,6 +61,7 @@ function finishLoad(tiff: any, bounds: GeographicBounds): void {
   state.renderMode = "singleband";
   (document.getElementById("mode-select") as HTMLSelectElement).value = "singleband";
   populateBandSelectors(bandCount);
+  state.rangeScope = looksLikeTimeSeries(bandNames, bandCount) ? "all" : "band";
   updateControlVisibility();
 
   // Draw immediately with a type-based stretch, then re-emit the pipeline
@@ -66,5 +69,5 @@ function finishLoad(tiff: any, bounds: GeographicBounds): void {
   setAutoRange(...fallbackRange(tiff), "type");
   showLoading(false);
   rebuildLayer();
-  computePercentilesForBand(state.singleBand).then(() => rerenderLayer());
+  computeAutoRange().then(() => rerenderLayer());
 }

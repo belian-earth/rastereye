@@ -2,11 +2,11 @@
 /// under each end of the ramp.
 ///
 /// The automatic range comes first from the data type (fallbackRange), then
-/// from the band's 2nd and 98th percentiles once they are sampled. Ends typed
-/// by hand override it until Reset, or until a band change brings a new
-/// automatic range.
+/// from the 2nd and 98th percentiles once they are sampled, over the bands on
+/// screen or over every band (state.rangeScope). Ends typed by hand override
+/// it until Reset.
 
-import { state, scalingActive } from "./state";
+import { state, scalingActive, bandCount } from "./state";
 import { formatNum } from "./helpers";
 
 /// Where the automatic range came from.
@@ -15,12 +15,16 @@ export type RangeSource = "type" | "percentile";
 let auto: [number, number] = [state.valueMin, state.valueMax];
 let autoSource: RangeSource = "type";
 
-/// Set the automatic range and show it, replacing any typed ends.
+/// Set the automatic range. It shows unless ends were typed by hand: those
+/// stay, through band changes too, until Reset.
 export function setAutoRange(min: number, max: number, source: RangeSource): void {
+  const keep = rangeEdited();
   auto = [min, max];
   autoSource = source;
-  state.valueMin = min;
-  state.valueMax = max;
+  if (!keep) {
+    state.valueMin = min;
+    state.valueMax = max;
+  }
   renderRange();
 }
 
@@ -46,7 +50,9 @@ export function setBound(i: 0 | 1, v: number): boolean {
 
 /// Return to the automatic range.
 export function resetRange(): void {
-  setAutoRange(auto[0], auto[1], autoSource);
+  state.valueMin = auto[0];
+  state.valueMax = auto[1];
+  renderRange();
 }
 
 export function rangeEdited(): boolean {
@@ -71,9 +77,10 @@ export function formatEnds(min: number, max: number): [string, string] {
 }
 
 /// Width of an end's input for its text: a little over one digit per
-/// character (tabular figures), within limits.
+/// character (tabular figures), within limits, plus the input's horizontal
+/// padding and border, which its border-box width includes.
 export function endWidth(text: string): string {
-  return `${Math.min(12, Math.max(3, text.length)) + 0.5}ch`;
+  return `calc(${Math.min(12, Math.max(3, text.length)) + 0.5}ch + 8px)`;
 }
 
 /// Show the current ends, their step, and the note or Reset between them.
@@ -93,10 +100,15 @@ export function renderRange(): void {
 
   const edited = rangeEdited();
   document.getElementById("range-reset")?.classList.toggle("hidden", !edited);
-  const note = document.getElementById("range-note");
-  if (note) {
-    note.classList.toggle("hidden", edited || autoSource !== "percentile");
-    note.textContent = "2–98%";
+  const scope = document.getElementById("range-scope") as HTMLButtonElement | null;
+  if (scope) {
+    scope.classList.toggle("hidden", edited || autoSource !== "percentile");
+    const toggles = bandCount > 1;
+    scope.disabled = !toggles;
+    scope.textContent = toggles ? `2–98% · ${scopeLabel()}` : "2–98%";
+    scope.title = !toggles ? "" : state.rangeScope === "all"
+      ? "Stretched over every band, so a colour means the same value in each. Click to stretch the bands on screen alone."
+      : "Stretched over the bands on screen alone. Click to stretch over every band, so a colour means the same value in each.";
   }
 
   const units = scalingActive ? ", after the file's scale and offset" : "";
@@ -108,10 +120,17 @@ export function renderRange(): void {
   }
 }
 
+/// What the automatic range is taken over, in a few words.
+function scopeLabel(): string {
+  if (state.rangeScope === "all") return "all bands";
+  return state.renderMode === "3band" ? "R, G, B" : "this band";
+}
+
 function describeAuto(): string {
-  return autoSource === "percentile"
-    ? "the band's 2nd to 98th percentile"
-    : "a default for the data type";
+  if (autoSource !== "percentile") return "a default for the data type";
+  if (bandCount > 1 && state.rangeScope === "all") return "the 2nd to 98th percentile of all bands";
+  if (state.renderMode === "3band") return "the 2nd to 98th percentile of the R, G and B bands";
+  return "the band's 2nd to 98th percentile";
 }
 
 function capitalise(s: string): string {

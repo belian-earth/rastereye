@@ -80,6 +80,18 @@ export function applyMetadata(tiff: any): void {
   setBandNames(names);
 }
 
+/// True if every band is named with a distinct year or date, as in a stack of
+/// annual composites ("2017", "rh98_2019", "2020-06-01"). Such a stack is
+/// stretched over all bands by default, so stepping through it shows change
+/// rather than each year's own contrast. Names alone cannot settle every
+/// case (EVI_1 to EVI_6 may well be dates), so the scope stays a toggle.
+export function looksLikeTimeSeries(names: string[], count: number): boolean {
+  if (count < 2 || names.length < count) return false;
+  const year = /(?:^|\D)(1[89]\d{2}|20\d{2})(?:\D|$)/;
+  const keys = names.slice(0, count).map((n) => (n && year.test(n) ? n : null));
+  return keys.every((k) => k !== null) && new Set(keys).size === count;
+}
+
 /// Stretch used until percentiles arrive, from the sample type alone.
 export function fallbackRange(tiff: any): [number, number] {
   const tags = tiff.cachedPrimaryImageTags;

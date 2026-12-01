@@ -2,6 +2,7 @@
 import { describe, it, expect, beforeEach } from "vitest";
 import {
   parseBandNames, hasNoGeoreference, isLerc, applyMetadata, fallbackRange, paletteOf,
+  looksLikeTimeSeries,
 } from "../webview/metadata";
 import * as state from "../webview/state";
 
@@ -119,5 +120,27 @@ describe("paletteOf", () => {
     expect(paletteOf(palette({
       cachedPrimaryImageTags: { photometric: 1, colorMap },
     }))).toBeNull();
+  });
+});
+
+describe("looksLikeTimeSeries", () => {
+  it("accepts bands named with distinct years or dates", () => {
+    expect(looksLikeTimeSeries(["2017", "2018", "2019"], 3)).toBe(true);
+    expect(looksLikeTimeSeries(["rh98_2019", "rh98_2020"], 2)).toBe(true);
+    expect(looksLikeTimeSeries(["2020-06-01", "2020-07-01"], 2)).toBe(true);
+  });
+
+  it("rejects band names without a year in each", () => {
+    expect(looksLikeTimeSeries(["B01", "B02", "B03"], 3)).toBe(false);
+    expect(looksLikeTimeSeries(["EVI_1", "EVI_2"], 2)).toBe(false);
+    expect(looksLikeTimeSeries(["A00", "A01"], 2)).toBe(false);
+    expect(looksLikeTimeSeries(["2017", ""], 2)).toBe(false);
+    expect(looksLikeTimeSeries(["B12017x", "B22018x"], 2)).toBe(false);
+  });
+
+  it("rejects repeated names, unnamed bands and a single band", () => {
+    expect(looksLikeTimeSeries(["2017", "2017"], 2)).toBe(false);
+    expect(looksLikeTimeSeries([], 3)).toBe(false);
+    expect(looksLikeTimeSeries(["2017"], 1)).toBe(false);
   });
 });

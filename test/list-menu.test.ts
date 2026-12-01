@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { describe, it, expect, beforeEach, vi } from "vitest";
 import { readFileSync } from "node:fs";
-import { createPaletteMenu, type PaletteMenu } from "../webview/palette-menu";
+import { createListMenu, type ListMenu } from "../webview/list-menu";
 
 /// The viewer's own markup, so the ids the menu is wired to stay in step.
 const BODY = (() => {
@@ -17,11 +17,10 @@ const ITEMS = [
 ];
 
 let selected: string;
-let reversed: boolean;
-let drawn: Array<[string, boolean]>;
+let rendered: string[];
 let onSelect: ReturnType<typeof vi.fn>;
-let onReverse: ReturnType<typeof vi.fn>;
-let menu: PaletteMenu;
+let onRender: ReturnType<typeof vi.fn>;
+let menu: ListMenu;
 
 const $ = (id: string) => document.getElementById(id)!;
 const ramp = () => $("ramp") as HTMLButtonElement;
@@ -32,38 +31,38 @@ const key = (el: Element, k: string) =>
 beforeEach(() => {
   document.body.innerHTML = BODY;
   selected = "viridis";
-  reversed = false;
-  drawn = [];
+  rendered = [];
   onSelect = vi.fn((id: string) => { selected = id; });
-  onReverse = vi.fn((r: boolean) => { reversed = r; });
-  menu = createPaletteMenu({
+  onRender = vi.fn();
+  menu = createListMenu({
     anchor: ramp(),
     menu: $("palette-menu"),
     list: $("palette-list"),
-    backdrop: $("palette-backdrop"),
-    reverse: $("colormap-reversed") as HTMLInputElement,
+    backdrop: $("menu-backdrop"),
     items: () => ITEMS,
     selected: () => selected,
-    reversed: () => reversed,
-    reversible: (id) => id !== "palette",
-    drawSwatch: (_c, id, r) => { drawn.push([id, r]); },
+    renderOption: (button, item) => {
+      rendered.push(item.id);
+      button.textContent = item.label;
+    },
     onSelect,
-    onReverse,
+    onRender,
   });
 });
 
-describe("palette menu", () => {
+describe("list menu", () => {
   it("opens from the ramp with one option per colormap, the current one selected and focused", () => {
     expect(menu.isOpen()).toBe(false);
     ramp().click();
     expect(menu.isOpen()).toBe(true);
     expect(ramp().getAttribute("aria-expanded")).toBe("true");
-    expect($("palette-backdrop").classList.contains("hidden")).toBe(false);
+    expect($("menu-backdrop").classList.contains("hidden")).toBe(false);
     expect(options().map((o) => o.dataset.id)).toEqual(ITEMS.map((i) => i.id));
     const current = options().filter((o) => o.getAttribute("aria-selected") === "true");
     expect(current.map((o) => o.dataset.id)).toEqual(["viridis"]);
     expect(document.activeElement).toBe(current[0]);
-    expect(drawn.map(([id]) => id)).toEqual(ITEMS.map((i) => i.id));
+    expect(rendered).toEqual(ITEMS.map((i) => i.id));
+    expect(onRender).toHaveBeenCalledTimes(1);
   });
 
   it("selects a colormap by click and closes, returning focus to the ramp", () => {
@@ -104,9 +103,9 @@ describe("palette menu", () => {
 
   it("closes on a click on the backdrop, so the click does not reach the map", () => {
     ramp().click();
-    $("palette-backdrop").click();
+    $("menu-backdrop").click();
     expect(menu.isOpen()).toBe(false);
-    expect($("palette-backdrop").classList.contains("hidden")).toBe(true);
+    expect($("menu-backdrop").classList.contains("hidden")).toBe(true);
   });
 
   it("toggles closed on a second click on the ramp", () => {
@@ -115,26 +114,34 @@ describe("palette menu", () => {
     expect(menu.isOpen()).toBe(false);
   });
 
-  it("reverses and redraws every swatch but the file palette in the new direction", () => {
+  it("redraws in place, keeping the menu open", () => {
     ramp().click();
-    drawn = [];
-    const rev = $("colormap-reversed") as HTMLInputElement;
-    rev.checked = true;
-    rev.dispatchEvent(new Event("change"));
-    expect(onReverse).toHaveBeenCalledWith(true);
-    expect(drawn).toEqual([
-      ["palette", false], ["viridis", true], ["magma", true], ["turbo", true],
-    ]);
+    rendered = [];
+    selected = "turbo";
+    menu.render();
+    expect(rendered).toEqual(ITEMS.map((i) => i.id));
     expect(menu.isOpen()).toBe(true);
+    const current = options().filter((o) => o.getAttribute("aria-selected") === "true");
+    expect(current.map((o) => o.dataset.id)).toEqual(["turbo"]);
   });
 
-  it("disables Reverse while the file palette is selected", () => {
-    selected = "palette";
-    ramp().click();
-    expect(($("colormap-reversed") as HTMLInputElement).disabled).toBe(true);
-    menu.close();
-    selected = "viridis";
-    ramp().click();
-    expect(($("colormap-reversed") as HTMLInputElement).disabled).toBe(false);
+  it("aligns to the given element rather than the anchor", () => {
+    const wide = document.createElement("div");
+    document.body.append(wide);
+    wide.getBoundingClientRect = () => ({ left: 10, width: 300, top: 0, bottom: 0, right: 310, height: 0, x: 10, y: 0, toJSON() {} });
+    const m = createListMenu({
+      anchor: $("band-name") as HTMLButtonElement,
+      alignTo: wide,
+      menu: $("band-menu"),
+      list: $("band-list"),
+      backdrop: $("menu-backdrop"),
+      items: () => ITEMS,
+      selected: () => "magma",
+      renderOption: () => {},
+      onSelect: () => {},
+    });
+    m.open();
+    expect($("band-menu").style.left).toBe("10px");
+    expect($("band-menu").style.width).toBe("300px");
   });
 });

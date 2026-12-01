@@ -3,7 +3,7 @@ import { describe, it, expect, beforeEach } from "vitest";
 import {
   acceptBound, endWidth, formatEnds, rangeEdited, resetRange, setAutoRange, setBound, stretchBounds,
 } from "../webview/range";
-import { state } from "../webview/state";
+import { state, setBandCount } from "../webview/state";
 
 const $ = (id: string) => document.getElementById(id)!;
 const input = (id: string) => $(id) as HTMLInputElement;
@@ -13,11 +13,15 @@ beforeEach(() => {
   document.body.innerHTML = `
     <div id="range-ends">
       <input type="number" id="min-value">
-      <span id="range-note" class="hidden"></span>
+      <button id="range-scope" class="hidden"></button>
       <button id="range-reset" class="hidden">Reset</button>
       <input type="number" id="max-value">
     </div>`;
+  setBandCount(1);
+  state.rangeScope = "band";
+  state.renderMode = "singleband";
   setAutoRange(0, 100, "percentile");
+  resetRange();
 });
 
 describe("acceptBound", () => {
@@ -67,15 +71,16 @@ describe("range ends", () => {
   it("shows the automatic range with its source and no Reset", () => {
     expect(input("min-value").value).toBe("0");
     expect(input("max-value").value).toBe("100");
-    expect(hidden("range-note")).toBe(false);
-    expect($("range-note").textContent).toBe("2–98%");
+    expect(hidden("range-scope")).toBe(false);
+    expect($("range-scope").textContent).toBe("2–98%");
+    expect((input("range-scope") as unknown as HTMLButtonElement).disabled).toBe(true);
     expect(hidden("range-reset")).toBe(true);
     expect(rangeEdited()).toBe(false);
   });
 
   it("hides the percentile note for the data type's default", () => {
     setAutoRange(0, 255, "type");
-    expect(hidden("range-note")).toBe(true);
+    expect(hidden("range-scope")).toBe(true);
   });
 
   it("sets one end by hand, offering Reset", () => {
@@ -84,7 +89,7 @@ describe("range ends", () => {
     expect(input("max-value").value).toBe("40");
     expect(rangeEdited()).toBe(true);
     expect(hidden("range-reset")).toBe(false);
-    expect(hidden("range-note")).toBe(true);
+    expect(hidden("range-scope")).toBe(true);
   });
 
   it("shows the current end again when a typed end is refused", () => {
@@ -109,11 +114,34 @@ describe("range ends", () => {
     expect(rangeEdited()).toBe(false);
   });
 
-  it("a new automatic range replaces typed ends", () => {
+  it("keeps typed ends through a new automatic range, until Reset", () => {
     setBound(1, 30);
+    setAutoRange(-1, 1, "percentile");
+    expect([state.valueMin, state.valueMax]).toEqual([0, 30]);
+    expect(rangeEdited()).toBe(true);
+    resetRange();
+    expect([state.valueMin, state.valueMax]).toEqual([-1, 1]);
+  });
+
+  it("follows a new automatic range when no end was typed", () => {
     setAutoRange(-1, 1, "percentile");
     expect([state.valueMin, state.valueMax]).toEqual([-1, 1]);
     expect(rangeEdited()).toBe(false);
+  });
+
+  it("names the scope when there is more than one band", () => {
+    setBandCount(12);
+    setAutoRange(0, 100, "percentile");
+    const scope = $("range-scope") as HTMLButtonElement;
+    expect(scope.disabled).toBe(false);
+    expect(scope.textContent).toBe("2–98% · this band");
+    state.rangeScope = "all";
+    setAutoRange(0, 100, "percentile");
+    expect(scope.textContent).toBe("2–98% · all bands");
+    state.rangeScope = "band";
+    state.renderMode = "3band";
+    setAutoRange(0, 100, "percentile");
+    expect(scope.textContent).toBe("2–98% · R, G, B");
   });
 
   it("rounds the text but keeps the full value", () => {
@@ -124,9 +152,9 @@ describe("range ends", () => {
   });
 
   it("sizes each input to its text", () => {
-    expect(endWidth("0")).toBe("3.5ch");
-    expect(endWidth("12345.6")).toBe("7.5ch");
-    expect(endWidth("-1.23456e-12345")).toBe("12.5ch");
+    expect(endWidth("0")).toBe("calc(3.5ch + 8px)");
+    expect(endWidth("12345.6")).toBe("calc(7.5ch + 8px)");
+    expect(endWidth("-1.23456e-12345")).toBe("calc(12.5ch + 8px)");
     expect(input("max-value").style.width).toBe(endWidth("100"));
   });
 });
@@ -134,6 +162,7 @@ describe("range ends", () => {
 describe("stretchBounds", () => {
   it("widens equal ends to a unit interval", () => {
     setAutoRange(3, 3, "percentile");
+    resetRange();
     expect(stretchBounds()).toEqual([3, 4]);
   });
 });

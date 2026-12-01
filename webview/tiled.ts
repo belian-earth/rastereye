@@ -45,9 +45,23 @@ interface Generation {
   /// afterwards must free their texture instead of registering it.
   retired: boolean;
 }
-let generation: Generation = { textures: new Set(), retired: false };
+/// One COGLayer generation: its id, its textures, and the bands it reads.
+/// Each generation keeps its own band selection, so a layer still on screen
+/// while its successor loads keeps reading its own band as the map moves.
+interface Slot {
+  id: string;
+  gen: Generation;
+  mode: "singleband" | "3band";
+  bands: [number, number, number] | number;
+}
+
+/// The generation on screen, and the one loading to replace it. A band
+/// change draws the new generation over the old one and drops the old one
+/// once every tile in view has loaded, so stepping through bands never
+/// flashes an empty map.
+let shown: Slot | null = null;
+let pending: Slot | null = null;
 let layerVersion = 0;
-let currentLayerId = "cog-layer-0";
 let tileErrorShown = false;
 let colormapTexture: any = null;
 
@@ -117,10 +131,10 @@ async function sampleTiles(tiff: any): Promise<PixelSample[]> {
 // Layer management
 // ---------------------------------------------------------------------------
 
-function makeCOGLayerProps(layerId: string): any {
-  const gen = generation;
+function makeCOGLayerProps(slot: Slot): any {
+  const gen = slot.gen;
   return {
-    id: layerId,
+    id: slot.id,
     source: cogSource,
     opacity: state.opacity,
     pool: getDecoderPool(),
@@ -134,6 +148,14 @@ function makeCOGLayerProps(layerId: string): any {
         gen.textures.delete(texture);
         destroyTexture(texture);
       }
+    },
+    onViewportLoad: () => {
+      if (slot === pending) promote();
+    },
+    // deck.gl's default logs every failed tile. A superseded tile is no
+    // failure, and real ones are reported in getTileData.
+    onTileError: (err: any) => {
+      if (!isAbortError(err)) console.warn("[RasterEye] Tile error:", err);
     },
 
     getTileData: async (image: any, options: any) => {
@@ -156,14 +178,11 @@ function makeCOGLayerProps(layerId: string): any {
         // file's PlanarConfiguration; tilePixels normalizes both layouts.
         const { px, spp } = tilePixels(tile.array);
         const mask = tile.array.mask;
-        const is3band = state.renderMode === "3band";
+        const is3band = slot.mode === "3band";
 
-        const texture = is3band
-          ? buildRgbaBandsTexture(
-              options.device, px, w, h, spp,
-              state.bandR, state.bandG, state.bandB, mask,
-            )
-          : buildBandTexture(options.device, px, w, h, spp, state.singleBand, mask);
+        const texture = typeof slot.bands === "number"
+          ? buildBandTexture(options.device, px, w, h, spp, slot.bands, mask)
+          : buildRgbaBandsTexture(options.device, px, w, h, spp, ...slot.bands, mask);
 
         // A tile superseded while it decoded (pan, zoom, or a rebuild) must
         // not hand its texture to a layer that will never unload it.
@@ -215,23 +234,48 @@ function makeCOGLayerProps(layerId: string): any {
   };
 }
 
-/// Discard the tile cache and re-fetch (band selection or render mode).
-export function rebuildLayer(): void {
-  if (!cogSource) return;
-  layerVersion++;
-  currentLayerId = `cog-layer-${layerVersion}`;
-  retire(generation);
-  generation = { textures: new Set(), retired: false };
-  tileErrorShown = false;
+/// The old generation under the new one, so the new one's tiles cover it
+/// as they arrive.
+function drawLayers(): void {
   overlay.setProps({
-    layers: [new COGLayer(makeCOGLayerProps(currentLayerId))],
+    layers: [shown, pending]
+      .filter((s): s is Slot => s !== null)
+      .map((s) => new COGLayer(makeCOGLayerProps(s))),
   });
 }
 
-/// Keep the tile cache and replay renderTile via updateTriggers.
+/// The pending generation has every tile in view: show it alone.
+function promote(): void {
+  if (!pending) return;
+  if (shown) retire(shown.gen);
+  shown = pending;
+  pending = null;
+  drawLayers();
+}
+
+/// New tiles for the current band selection or render mode. The generation
+/// on screen stays until the new one has loaded; one still loading from an
+/// earlier change is dropped, as nothing will show it now.
+export function rebuildLayer(): void {
+  if (!cogSource) return;
+  if (pending) retire(pending.gen);
+  layerVersion++;
+  const slot: Slot = {
+    id: `cog-layer-${layerVersion}`,
+    gen: { textures: new Set(), retired: false },
+    mode: state.renderMode,
+    bands: state.renderMode === "3band"
+      ? [state.bandR, state.bandG, state.bandB]
+      : state.singleBand,
+  };
+  tileErrorShown = false;
+  if (shown) pending = slot;
+  else shown = slot;
+  drawLayers();
+}
+
+/// Keep the tile caches and replay renderTile via updateTriggers.
 export function rerenderTiledLayer(): void {
   if (!cogSource) return;
-  overlay.setProps({
-    layers: [new COGLayer(makeCOGLayerProps(currentLayerId))],
-  });
+  drawLayers();
 }

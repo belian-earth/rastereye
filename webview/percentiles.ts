@@ -1,9 +1,10 @@
-/// Percentile computation for the automatic 2-98% stretch.
+/// Percentile computation for the automatic 2-98% stretch, over the bands on
+/// screen or over every band.
 ///
 /// Path-agnostic: the active render path registers a provider that returns
 /// one or more pixel samples (decoded tiles, or the strip image's bands).
 
-import { nodataValue, scalingActive, bandScales, bandOffsets, bandCount } from "./state";
+import { state, nodataValue, scalingActive, bandScales, bandOffsets, bandCount } from "./state";
 import { isAbortError } from "./helpers";
 import { setAutoRange } from "./range";
 import { bandView, TilePixels } from "./extract";
@@ -28,6 +29,7 @@ let seq = 0;
 export function setSampleProvider(p: SampleProvider | null): void {
   provider = p;
   samplesPromise = null;
+  computed.clear();
 }
 
 /// 2nd and 98th percentile of one band across the samples, in display units,
@@ -40,20 +42,37 @@ export function percentileRange(
   offset: number,
   maxValues = MAX_VALUES,
 ): [number, number] | null {
-  const total = samples.reduce((n, s) => n + s.pixelCount, 0);
+  return pooledPercentileRange(samples, [bandIdx], nodata, () => [scale, offset], maxValues);
+}
+
+/// 2nd and 98th percentile of several bands pooled together, each in its own
+/// display units (`scaleOffset` gives a band's scale and offset), or null
+/// when fewer than 10 valid values exist.
+export function pooledPercentileRange(
+  samples: PixelSample[],
+  bands: number[],
+  nodata: number | null,
+  scaleOffset: (band: number) => [number, number],
+  maxValues = MAX_VALUES,
+): [number, number] | null {
+  const pixels = samples.reduce((n, s) => n + s.pixelCount, 0);
+  const total = pixels * bands.length;
   if (total === 0) return null;
   const step = Math.max(1, Math.ceil(total / maxValues));
-  const values = new Float64Array(Math.ceil(total / step) + samples.length);
+  const values = new Float64Array((Math.ceil(pixels / step) + samples.length) * bands.length);
   const nd = nodata ?? NaN;
   const ndf = Math.fround(nd);
   let n = 0;
-  for (const s of samples) {
-    const { src, stride, base } = bandView(s.px, s.spp, bandIdx);
-    const mask = s.mask;
-    for (let i = 0; i < s.pixelCount; i += step) {
-      const v = src[base + i * stride];
-      if (v === nd || v === ndf || v !== v || (mask && mask[i] === 0)) continue;
-      values[n++] = v * scale + offset;
+  for (const band of bands) {
+    const [scale, offset] = scaleOffset(band);
+    for (const s of samples) {
+      const { src, stride, base } = bandView(s.px, s.spp, band);
+      const mask = s.mask;
+      for (let i = 0; i < s.pixelCount; i += step) {
+        const v = src[base + i * stride];
+        if (v === nd || v === ndf || v !== v || (mask && mask[i] === 0)) continue;
+        values[n++] = v * scale + offset;
+      }
     }
   }
   if (n < 10) return null;
@@ -61,9 +80,22 @@ export function percentileRange(
   return [sorted[Math.floor(n * 0.02)], sorted[Math.floor(n * 0.98)]];
 }
 
-/// Compute and apply the stretch for a band. If the band changes while the
-/// samples are still loading, only the latest request applies its result.
-export async function computePercentilesForBand(bandIdx: number): Promise<void> {
+/// The bands the automatic range is taken over: every band, or the bands
+/// on screen (one, or the three of a composite).
+export function rangeBands(): number[] {
+  if (state.rangeScope === "all") return Array.from({ length: bandCount }, (_, b) => b);
+  if (state.renderMode === "3band") return [...new Set([state.bandR, state.bandG, state.bandB])];
+  return [state.singleBand];
+}
+
+/// Ranges already computed for this file, by band list. Stepping back to a
+/// band, or through bands under "all bands", then costs no second sort.
+const computed = new Map<string, [number, number] | null>();
+
+/// Compute and apply the automatic range for the current scope and bands.
+/// If the bands change while the samples are still loading, only the latest
+/// request applies its result.
+export async function computeAutoRange(): Promise<void> {
   if (!provider) return;
   const mine = ++seq;
   try {
@@ -74,10 +106,14 @@ export async function computePercentilesForBand(bandIdx: number): Promise<void> 
     }
     const samples = await samplesPromise;
     if (mine !== seq) return;
-    const bi = Math.min(bandIdx, bandCount - 1);
-    const scale = scalingActive ? (bandScales[bi] ?? 1) : 1;
-    const offset = scalingActive ? (bandOffsets[bi] ?? 0) : 0;
-    const range = percentileRange(samples, bi, nodataValue, scale, offset);
+    const bands = rangeBands().map((b) => Math.min(b, bandCount - 1));
+    const key = bands.join(",");
+    if (!computed.has(key)) {
+      computed.set(key, pooledPercentileRange(samples, bands, nodataValue, (b) => (
+        scalingActive ? [bandScales[b] ?? 1, bandOffsets[b] ?? 0] : [1, 0]
+      )));
+    }
+    const range = computed.get(key);
     if (range) setAutoRange(range[0], range[1], "percentile");
   } catch (err) {
     if (isAbortError(err)) return;

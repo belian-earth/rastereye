@@ -3,10 +3,16 @@
 import { state, bandNames } from "./state";
 import { COLORMAP_NAMES, colormapLabel, drawColormapPreview } from "./colormaps";
 import { colormapIndex, getColormapSprite, getPalette, PALETTE } from "./gpu-pipeline";
-import { createPaletteMenu, type MenuItem, type PaletteMenu } from "./palette-menu";
+import { createListMenu, type MenuItem, type ListMenu } from "./list-menu";
+import { setBands } from "./band-control";
+
+/// A band's name from the file, or its number.
+export function bandLabel(b: number): string {
+  return bandNames[b] || `Band ${b + 1}`;
+}
 
 export function populateBandSelectors(count: number): void {
-  for (const id of ["band-r", "band-g", "band-b", "band-single"]) {
+  for (const id of ["band-r", "band-g", "band-b"]) {
     const sel = document.getElementById(id) as HTMLSelectElement;
     if (!sel) continue;
     sel.innerHTML = "";
@@ -30,10 +36,10 @@ export function populateBandSelectors(count: number): void {
     const sel = document.getElementById(id) as HTMLSelectElement | null;
     if (sel) sel.value = String(v);
   };
-  set("band-single", state.singleBand);
   set("band-r", state.bandR);
   set("band-g", state.bandG);
   set("band-b", state.bandB);
+  setBands(count, bandLabel, state.singleBand);
 }
 
 const FILE_PALETTE_LABEL = "File palette";
@@ -57,31 +63,45 @@ function menuItems(): MenuItem[] {
   return getPalette() ? [{ id: PALETTE, label: FILE_PALETTE_LABEL }, ...items] : items;
 }
 
-let menu: PaletteMenu | null = null;
+let menu: ListMenu | null = null;
 
 /// Wire the ramp to the colormap menu. `onChange` re-renders the layer.
 export function initColormapPicker(onChange: () => void): void {
-  menu = createPaletteMenu({
+  const reverse = document.getElementById("colormap-reversed") as HTMLInputElement;
+  menu = createListMenu({
     anchor: document.getElementById("ramp") as HTMLButtonElement,
     menu: document.getElementById("palette-menu")!,
     list: document.getElementById("palette-list")!,
-    backdrop: document.getElementById("palette-backdrop")!,
-    reverse: document.getElementById("colormap-reversed") as HTMLInputElement,
+    backdrop: document.getElementById("menu-backdrop")!,
     items: menuItems,
     selected: () => state.colormap,
-    reversed: () => state.colormapReversed,
-    reversible: (id) => id !== PALETTE,
-    drawSwatch,
+    renderOption: (button, item) => {
+      const swatch = document.createElement("canvas");
+      swatch.className = "swatch";
+      swatch.width = 256;
+      swatch.height = 1;
+      drawSwatch(swatch, item.id, state.colormapReversed && item.id !== PALETTE);
+      const name = document.createElement("span");
+      name.textContent = item.label;
+      button.append(swatch, name);
+    },
+    onRender: () => {
+      // A palette lookup has no direction.
+      reverse.checked = state.colormapReversed;
+      reverse.disabled = state.colormap === PALETTE;
+    },
     onSelect: (id) => {
       state.colormap = id;
       updateControlVisibility();
       onChange();
     },
-    onReverse: (reversed) => {
-      state.colormapReversed = reversed;
-      updateRamp();
-      onChange();
-    },
+  });
+  reverse.addEventListener("change", () => {
+    state.colormapReversed = reverse.checked;
+    updateRamp();
+    onChange();
+    // Redraw the swatches in the new direction, keeping focus on the toggle.
+    menu?.render();
   });
   updateRamp();
 }

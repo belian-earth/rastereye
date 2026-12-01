@@ -1,50 +1,54 @@
-/// Colormap picker: clicking the ramp in the control panel opens a list of
-/// colormaps, each drawn as its own ramp, in place of a <select>. The list
-/// sits outside the panel (fixed position), so the panel's scroll container
-/// cannot clip it, and a transparent backdrop takes the click that closes it
-/// so that click does not also reach the map and open the cell inspector.
+/// A list that opens from a control in the panel, in place of a <select>:
+/// the colormaps, drawn as ramps, and the bands. The list sits outside the
+/// panel (fixed position), so the panel's scroll container cannot clip it,
+/// and a transparent backdrop takes the click that closes it so that click
+/// does not also reach the map and open the cell inspector.
 
 export interface MenuItem {
   id: string;
   label: string;
 }
 
-export interface PaletteMenuConfig {
-  /// The ramp button the menu opens from and aligns to.
+export interface ListMenuConfig {
+  /// The button the menu opens from.
   anchor: HTMLButtonElement;
+  /// The element the menu takes its left edge and width from (the anchor
+  /// unless given).
+  alignTo?: HTMLElement;
   menu: HTMLElement;
   /// The role="listbox" element the options are drawn into.
   list: HTMLElement;
+  /// Shared by every menu; only one is open at a time.
   backdrop: HTMLElement;
-  reverse: HTMLInputElement;
   items(): MenuItem[];
   selected(): string;
-  reversed(): boolean;
-  /// False for an item with no direction (the file's own palette).
-  reversible(id: string): boolean;
-  drawSwatch(canvas: HTMLCanvasElement, id: string, reversed: boolean): void;
+  /// Fill an option's button; the menu sets its role, id and selection.
+  renderOption(button: HTMLButtonElement, item: MenuItem): void;
   onSelect(id: string): void;
-  onReverse(reversed: boolean): void;
+  /// After the options are drawn, to bring anything else in the menu up to date.
+  onRender?(): void;
 }
 
-export interface PaletteMenu {
+export interface ListMenu {
   open(): void;
   close(focusAnchor?: boolean): void;
   isOpen(): boolean;
+  /// Redraw the options in place (the selection or their look changed).
+  render(): void;
 }
 
-/// Gap between the ramp and the menu, and the menu and the window edge.
+/// Gap between the anchor and the menu, and the menu and the window edge.
 const GAP = 6;
 const MARGIN = 8;
 
-export function createPaletteMenu(c: PaletteMenuConfig): PaletteMenu {
+export function createListMenu(c: ListMenuConfig): ListMenu {
   const options = () =>
     [...c.list.querySelectorAll<HTMLButtonElement>('[role="option"]')];
 
   function render(): void {
+    const scroll = c.list.scrollTop;
     c.list.textContent = "";
     const selected = c.selected();
-    const reversed = c.reversed();
     for (const item of c.items()) {
       const b = document.createElement("button");
       b.type = "button";
@@ -53,31 +57,25 @@ export function createPaletteMenu(c: PaletteMenuConfig): PaletteMenu {
       b.setAttribute("aria-selected", String(item.id === selected));
       // Roving tabindex: Tab enters the list once, the arrow keys move in it.
       b.tabIndex = item.id === selected ? 0 : -1;
-      const swatch = document.createElement("canvas");
-      swatch.className = "swatch";
-      swatch.width = 256;
-      swatch.height = 1;
-      c.drawSwatch(swatch, item.id, reversed && c.reversible(item.id));
-      const name = document.createElement("span");
-      name.textContent = item.label;
-      b.append(swatch, name);
+      c.renderOption(b, item);
       b.addEventListener("click", () => {
         c.onSelect(item.id);
         close(true);
       });
       c.list.append(b);
     }
-    c.reverse.checked = reversed;
-    c.reverse.disabled = !c.reversible(selected);
+    c.list.scrollTop = scroll;
+    c.onRender?.();
   }
 
-  /// Below the ramp and as wide as it; above when the window is too short
-  /// below, and scrolling when it is too short either way.
+  /// Below the anchor and as wide as `alignTo`; above when the window is too
+  /// short below, and scrolling when it is too short either way.
   function place(): void {
     const r = c.anchor.getBoundingClientRect();
+    const a = (c.alignTo ?? c.anchor).getBoundingClientRect();
     const m = c.menu.style;
-    m.left = `${r.left}px`;
-    m.width = `${r.width}px`;
+    m.left = `${a.left}px`;
+    m.width = `${a.width}px`;
     m.maxHeight = "";
     const h = c.menu.offsetHeight;
     const below = window.innerHeight - r.bottom - GAP - MARGIN;
@@ -93,6 +91,7 @@ export function createPaletteMenu(c: PaletteMenuConfig): PaletteMenu {
 
   function open(): void {
     if (isOpen()) return;
+    c.list.scrollTop = 0;
     render();
     c.menu.classList.remove("hidden");
     c.backdrop.classList.remove("hidden");
@@ -146,12 +145,6 @@ export function createPaletteMenu(c: PaletteMenuConfig): PaletteMenu {
     }
   });
 
-  c.reverse.addEventListener("change", () => {
-    c.onReverse(c.reverse.checked);
-    // Redraw the swatches in the new direction, keeping focus on the toggle.
-    render();
-  });
-
   c.menu.addEventListener("keydown", (e) => {
     if (e.key === "Escape") {
       e.stopPropagation();
@@ -172,5 +165,5 @@ export function createPaletteMenu(c: PaletteMenuConfig): PaletteMenu {
 
   window.addEventListener("resize", () => close());
 
-  return { open, close, isOpen };
+  return { open, close, isOpen, render };
 }
