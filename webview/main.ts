@@ -10,11 +10,12 @@ import {
   state, BASEMAP_STYLES, FALLBACK_STYLE, setMap, setOverlay, setFileUrl, map, fileUrl,
 } from "./state";
 import { hideError, showError, showNotice, isAbortError } from "./helpers";
-import { updateColormapPreview, updateControlVisibility, populateColormapSelector } from "./ui";
-import { rerenderLayer, rebuildLayer } from "./layers";
+import { updateControlVisibility, initColormapPicker } from "./ui";
+import { rerenderLayer, rebuildLayer, bandsInstant } from "./layers";
 import { loadFile } from "./load";
-import { updateRangeLabel } from "./range";
-import { computePercentilesForBand } from "./percentiles";
+import { endWidth, renderRange, resetRange, setBound } from "./range";
+import { computeAutoRange } from "./percentiles";
+import { initBandControl } from "./band-control";
 import { initInspector, refreshInspector } from "./inspect";
 
 // maplibre-gl 6 runs its worker from a separate module. The source is inlined
@@ -27,6 +28,20 @@ maplibregl.setWorkerUrl(
 // ---------------------------------------------------------------------------
 // Control event setup
 // ---------------------------------------------------------------------------
+
+let bandChange = 0;
+
+/// Draw a new band selection or render mode: the automatic range for the new
+/// bands first (cached per band list), so the new tiles never draw with the
+/// old bands' stretch, then new tiles. Of several changes in quick
+/// succession, as when stepping through bands, only the latest draws.
+async function bandsChanged(): Promise<void> {
+  const mine = ++bandChange;
+  await computeAutoRange();
+  if (mine !== bandChange) return;
+  rebuildLayer();
+  refreshInspector();
+}
 
 function setupControls(): void {
   document
@@ -50,16 +65,12 @@ function setupControls(): void {
     rerenderLayer();
   });
 
-  document.getElementById("mode-select")!.addEventListener("change", async (e) => {
+  document.getElementById("mode-select")!.addEventListener("change", (e) => {
     state.renderMode = (e.target as HTMLSelectElement).value as
       | "singleband"
       | "3band";
     updateControlVisibility();
-    const activeBand =
-      state.renderMode === "3band" ? state.bandR : state.singleBand;
-    await computePercentilesForBand(activeBand);
-    rebuildLayer();
-    refreshInspector();
+    void bandsChanged();
   });
 
   for (const [id, key] of [
@@ -67,71 +78,57 @@ function setupControls(): void {
     ["band-g", "bandG"],
     ["band-b", "bandB"],
   ] as const) {
-    document.getElementById(id)!.addEventListener("change", async (e) => {
-      (state as any)[key] = parseInt(
-        (e.target as HTMLSelectElement).value,
-        10
-      );
-      if (key === "bandR") {
-        await computePercentilesForBand(state.bandR);
-      }
+    document.getElementById(id)!.addEventListener("change", (e) => {
+      state[key] = parseInt((e.target as HTMLSelectElement).value, 10);
       // 3-band textures are per-channel: changing any of bandR/G/B requires
       // re-fetching tiles, not just re-emitting the pipeline.
-      rebuildLayer();
-      refreshInspector();
+      void bandsChanged();
     });
   }
 
-  document
-    .getElementById("band-single")!
-    .addEventListener("change", async (e) => {
-      state.singleBand = parseInt(
-        (e.target as HTMLSelectElement).value,
-        10
-      );
-      await computePercentilesForBand(state.singleBand);
-      rebuildLayer();
-      refreshInspector();
-    });
+  initBandControl((b) => {
+    if (b === state.singleBand) return;
+    state.singleBand = b;
+    void bandsChanged();
+  }, bandsInstant);
 
-  document
-    .getElementById("colormap-select")!
-    .addEventListener("change", (e) => {
-      state.colormap = (e.target as HTMLSelectElement).value;
-      updateColormapPreview();
-      updateControlVisibility();
-      rerenderLayer();
-    });
+  document.getElementById("range-scope")!.addEventListener("click", async () => {
+    state.rangeScope = state.rangeScope === "all" ? "band" : "all";
+    await computeAutoRange();
+    rerenderLayer();
+  });
 
-  document
-    .getElementById("colormap-reversed")!
-    .addEventListener("change", (e) => {
-      state.colormapReversed = (e.target as HTMLInputElement).checked;
-      updateColormapPreview();
-      rerenderLayer();
-    });
-
-  // Each input updates only its own bound. Re-parsing both would replace
+  // Each end updates only its own bound. Re-parsing both would replace
   // the untouched bound with its rounded display text.
-  const bindBound = (id: string, key: "valueMin" | "valueMax") => {
+  const bindBound = (id: string, i: 0 | 1) => {
     const input = document.getElementById(id) as HTMLInputElement;
+    input.addEventListener("input", () => {
+      input.style.width = endWidth(input.value);
+    });
     input.addEventListener("change", () => {
-      // Number.isFinite, not `|| fallback`: a typed 0 is a legitimate bound.
-      const v = parseFloat(input.value);
-      if (!Number.isFinite(v)) return;
-      state[key] = v;
-      updateRangeLabel();
-      rerenderLayer();
+      if (setBound(i, input.valueAsNumber)) rerenderLayer();
+    });
+    input.addEventListener("keydown", (e) => {
+      if (e.key === "Enter") input.blur();
+      if (e.key === "Escape") {
+        renderRange();
+        input.blur();
+      }
     });
   };
-  bindBound("min-value", "valueMin");
-  bindBound("max-value", "valueMax");
+  bindBound("min-value", 0);
+  bindBound("max-value", 1);
+
+  document.getElementById("range-reset")!.addEventListener("click", () => {
+    resetRange();
+    rerenderLayer();
+  });
 
   document.getElementById("panel-toggle")!.addEventListener("click", () => {
     document.getElementById("panel")!.classList.toggle("collapsed");
   });
 
-  populateColormapSelector();
+  initColormapPicker(rerenderLayer);
 }
 
 // ---------------------------------------------------------------------------

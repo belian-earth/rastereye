@@ -49,6 +49,41 @@ export function extractBand(
   mask?: ArrayLike<number> | null,
 ): Float32Array {
   const out = new Float32Array(pixelCount);
+  fillBand(out, px, pixelCount, spp, bandIdx, nodata, scale, offset, mask);
+  return out;
+}
+
+/// Every band, one after another (band 0's pixels, then band 1's, ...), the
+/// layer order of a texture array, with the same scale/offset baking and
+/// nodata-sentinel logic as `extractBand`.
+export function extractBands(
+  px: TilePixels,
+  pixelCount: number,
+  spp: number,
+  nodata: number | null,
+  scaleOffset: (band: number) => [number, number],
+  mask?: ArrayLike<number> | null,
+): Float32Array {
+  const out = new Float32Array(pixelCount * spp);
+  for (let b = 0; b < spp; b++) {
+    const [scale, offset] = scaleOffset(b);
+    fillBand(out.subarray(b * pixelCount, (b + 1) * pixelCount),
+      px, pixelCount, spp, b, nodata, scale, offset, mask);
+  }
+  return out;
+}
+
+function fillBand(
+  out: Float32Array,
+  px: TilePixels,
+  pixelCount: number,
+  spp: number,
+  bandIdx: number,
+  nodata: number | null,
+  scale: number,
+  offset: number,
+  mask?: ArrayLike<number> | null,
+): void {
   const { src, stride, base } = bandView(px, spp, bandIdx);
   const nd = nodata ?? NaN;
   const ndf = Math.fround(nd);
@@ -58,7 +93,6 @@ export function extractBand(
       ? NODATA_SENTINEL
       : v * scale + offset;
   }
-  return out;
 }
 
 /// Extract three bands into RGBA channels (alpha = 1) with the same

@@ -12,6 +12,9 @@ export interface ViewerState {
   colormapReversed: boolean;
   valueMin: number;
   valueMax: number;
+  /// The bands the automatic range is taken over: those on screen, or every
+  /// band, so a colour keeps its value as you step through the bands.
+  rangeScope: "band" | "all";
 }
 
 export const state: ViewerState = {
@@ -26,6 +29,7 @@ export const state: ViewerState = {
   colormapReversed: false,
   valueMin: 0,
   valueMax: 255,
+  rangeScope: "band",
 };
 
 // Mutable globals shared across modules

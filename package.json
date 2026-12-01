@@ -2,7 +2,7 @@
   "name": "rastereye",
   "displayName": "RasterEye",
   "description": "Quick GeoTIFF viewer with colormaps, false color composites, and basemap selection",
-  "version": "0.4.0",
+  "version": "0.5.0",
   "publisher": "belian-earth",
   "license": "MIT",
   "repository": {
@@ -75,11 +75,11 @@
     "vitest": "^4.1.6"
   },
   "dependencies": {
-    "@deck.gl/core": "^9.4.1",
-    "@deck.gl/geo-layers": "^9.4.1",
-    "@deck.gl/layers": "^9.4.1",
-    "@deck.gl/maplibre": "^9.4.1",
-    "@deck.gl/mesh-layers": "^9.4.1",
+    "@deck.gl/core": "^9.4.2",
+    "@deck.gl/geo-layers": "^9.4.2",
+    "@deck.gl/layers": "^9.4.2",
+    "@deck.gl/maplibre": "^9.4.2",
+    "@deck.gl/mesh-layers": "^9.4.2",
     "@developmentseed/deck.gl-geotiff": "^0.10.0",
     "@developmentseed/deck.gl-raster": "^0.10.0",
     "@developmentseed/geotiff": "^0.10.0",
@@ -89,7 +89,7 @@
     "@luma.gl/shadertools": "^9.4.2",
     "@luma.gl/webgl": "^9.4.2",
     "geotiff": "^3.0.5",
-    "maplibre-gl": "^6.19.0",
+    "maplibre-gl": "^6.20.0",
     "proj4": "^2.23.0",
     "proj4-list": "^1.0.4"
   },

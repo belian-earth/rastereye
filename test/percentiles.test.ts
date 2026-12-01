@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { percentileRange, PixelSample } from "../webview/percentiles";
+import { percentileRange, pooledPercentileRange, PixelSample } from "../webview/percentiles";
 
 const ramp = (n: number) => Float32Array.from({ length: n }, (_, i) => i);
 const sample = (data: ArrayLike<number>, spp = 1): PixelSample =>
@@ -53,5 +53,38 @@ describe("percentileRange", () => {
     expect(lo).toBeLessThan(2500);
     expect(hi).toBeGreaterThan(97500);
     expect(hi).toBeLessThan(98500);
+  });
+});
+
+describe("pooledPercentileRange", () => {
+  /// Two pixel-interleaved bands: band 0 is 0..999, band 1 is 1000..1999.
+  const twoBands = () => {
+    const data = new Float32Array(2000);
+    for (let i = 0; i < 1000; i++) { data[2 * i] = i; data[2 * i + 1] = 1000 + i; }
+    return sample(data, 2);
+  };
+
+  it("pools the bands into one range", () => {
+    const [lo, hi] = pooledPercentileRange([twoBands()], [0, 1], null, () => [1, 0])!;
+    expect(lo).toBe(40);
+    expect(hi).toBe(1960);
+  });
+
+  it("matches percentileRange for one band", () => {
+    expect(pooledPercentileRange([twoBands()], [1], null, () => [1, 0]))
+      .toEqual(percentileRange([twoBands()], 1, null, 1, 0));
+  });
+
+  it("applies each band's own scale and offset", () => {
+    const scaleOffset = (b: number): [number, number] => (b === 1 ? [0.5, -500] : [1, 0]);
+    // Band 1 becomes 0..499.5, so the pool spans 0..999 at most.
+    const [, hi] = pooledPercentileRange([twoBands()], [0, 1], null, scaleOffset)!;
+    expect(hi).toBeLessThan(1000);
+  });
+
+  it("subsamples across bands to stay within the value budget", () => {
+    const [lo, hi] = pooledPercentileRange([twoBands()], [0, 1], null, () => [1, 0], 100)!;
+    expect(lo).toBeLessThan(100);
+    expect(hi).toBeGreaterThan(1900);
   });
 });

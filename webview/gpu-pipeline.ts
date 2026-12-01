@@ -23,7 +23,7 @@ import colormapsPng from "@developmentseed/deck.gl-raster/gpu-modules/colormaps.
 import {
   state, nodataValue, scalingActive, bandScales, bandOffsets,
 } from "./state";
-import { NODATA_SENTINEL, extractBand, extractRgba, TilePixels } from "./extract";
+import { NODATA_SENTINEL, extractBand, extractBands, extractRgba, TilePixels } from "./extract";
 import { stretchBounds } from "./range";
 
 let colormapTexturePromise: Promise<any> | null = null;
@@ -139,30 +139,160 @@ export function buildRgbaBandsTexture(
   });
 }
 
+/// Largest texture array a tile may take: every band as float32. Above
+/// this, a tile holds only the bands on screen and a band change re-reads
+/// the tiles. At 16 MiB, 512 px tiles keep up to 16 bands and 256 px tiles
+/// up to 64, and a screen of tiles stays within a few hundred MiB of GPU
+/// memory.
+export const BAND_ARRAY_MAX_BYTES = 16 * 1024 * 1024;
+
+/// WebGL 2 guarantees at least this many layers in a texture array.
+const MAX_ARRAY_LAYERS = 256;
+
+/// True if a tile of this size can hold every band as a texture array.
+export function fitsBandArray(width: number, height: number, bands: number): boolean {
+  return bands <= MAX_ARRAY_LAYERS && width * height * bands * 4 <= BAND_ARRAY_MAX_BYTES;
+}
+
+/// Every band of a tile as one r32float texture array, layer i = band i,
+/// with scale/offset baked in and nodata folded into the sentinel. The
+/// render pipeline picks the band on screen with a uniform, so a band
+/// change, or a switch to a composite, needs no new tile data.
+export function buildBandArrayTexture(
+  device: any,
+  px: TilePixels,
+  width: number,
+  height: number,
+  spp: number,
+  mask?: ArrayLike<number> | null,
+): any {
+  const data = extractBands(px, width * height, spp, nodataValue, (b) => (
+    scalingActive ? [bandScales[b] ?? 1, bandOffsets[b] ?? 0] : [1, 0]
+  ), mask);
+  return device.createTexture({
+    dimension: "2d-array",
+    format: "r32float",
+    width,
+    height,
+    depth: spp,
+    mipLevels: 1,
+    data,
+    // Nearest: r32float is not filterable everywhere, and the nodata
+    // sentinel must reach FilterNoDataVal unblended.
+    sampler: {
+      minFilter: "nearest",
+      magFilter: "nearest",
+      addressModeU: "clamp-to-edge",
+      addressModeV: "clamp-to-edge",
+    },
+  });
+}
+
+/// First stage of a pipeline: samples one layer of a band array into
+/// `color.r`, as CreateTexture does for a single-band texture.
+const SampleArrayBand = {
+  name: "sampleArrayBand",
+  fs: `\
+uniform sampleArrayBandUniforms {
+  int band;
+} sampleArrayBand;
+`,
+  inject: {
+    "fs:#decl": `
+precision highp sampler2DArray;
+uniform highp sampler2DArray bandArray;
+`,
+    "fs:DECKGL_FILTER_COLOR": /* glsl */ `
+      color = vec4(texture(bandArray, vec3(geometry.uv, float(sampleArrayBand.band))).r, 0.0, 0.0, 1.0);
+    `,
+  },
+  uniformTypes: { band: "i32" },
+  getUniforms: (props: { bandArray?: any; band?: number }) => ({
+    band: props.band ?? 0,
+    bandArray: props.bandArray,
+  }),
+} as const;
+
+/// First stage of a composite: samples three layers of a band array into
+/// `color.rgb`, as CreateTexture does for an RGBA composite texture.
+const SampleArrayRgb = {
+  name: "sampleArrayRgb",
+  fs: `\
+uniform sampleArrayRgbUniforms {
+  int r;
+  int g;
+  int b;
+} sampleArrayRgb;
+`,
+  inject: {
+    "fs:#decl": `
+precision highp sampler2DArray;
+uniform highp sampler2DArray rgbArray;
+`,
+    "fs:DECKGL_FILTER_COLOR": /* glsl */ `
+      color = vec4(
+        texture(rgbArray, vec3(geometry.uv, float(sampleArrayRgb.r))).r,
+        texture(rgbArray, vec3(geometry.uv, float(sampleArrayRgb.g))).r,
+        texture(rgbArray, vec3(geometry.uv, float(sampleArrayRgb.b))).r,
+        1.0
+      );
+    `,
+  },
+  uniformTypes: { r: "i32", g: "i32", b: "i32" },
+  getUniforms: (props: { rgbArray?: any; r?: number; g?: number; b?: number }) => ({
+    r: props.r ?? 0,
+    g: props.g ?? 1,
+    b: props.b ?? 2,
+    rgbArray: props.rgbArray,
+  }),
+} as const;
+
+/// The first stage of a render pipeline: what puts the pixel into `color`.
+export type SampleStage = { module: any; props: Record<string, unknown> };
+
+/// Sample a single-band or composite texture as it is.
+export function sampleTexture(texture: any): SampleStage {
+  return { module: CreateTexture, props: { textureName: texture } };
+}
+
+/// Sample the bands on screen (state) from a band array: one band, or the
+/// composite's three.
+export function sampleBandArray(array: any): SampleStage {
+  const last = Math.max(0, (array.depth ?? 1) - 1);
+  const clamp = (b: number) => Math.min(b, last);
+  return state.renderMode === "3band"
+    ? {
+        module: SampleArrayRgb,
+        props: { rgbArray: array, r: clamp(state.bandR), g: clamp(state.bandG), b: clamp(state.bandB) },
+      }
+    : { module: SampleArrayBand, props: { bandArray: array, band: clamp(state.singleBand) } };
+}
+
 /// Render-time pipeline (single-band). Reads `state` for rescale/colormap;
 /// callers must list those state fields in `updateTriggers.renderTile` so
 /// deck.gl re-emits the pipeline when they change.
 export function buildSinglebandPipeline(
-  texture: any,
+  sample: SampleStage,
   colormapTexture: any,
+  device: any,
 ): any[] {
   if (state.colormap === PALETTE && palette) {
     // Pixel values are indices into the file's colour table. Rescaling
     // [-0.5, 255.5] to [0, 1] lands index i on the centre of texel i, so the
     // lookup is exact and the value range controls do not apply.
     return [
-      { module: CreateTexture, props: { textureName: texture } },
+      sample,
       { module: FilterNoDataVal, props: { value: NODATA_SENTINEL } },
       { module: LinearRescale, props: { rescaleMin: -0.5, rescaleMax: 255.5 } },
       {
         module: Colormap,
-        props: { colormapTexture: getPaletteTexture(texture.device), colormapIndex: 0 },
+        props: { colormapTexture: getPaletteTexture(device), colormapIndex: 0 },
       },
     ];
   }
   const [rescaleMin, rescaleMax] = stretchBounds();
   return [
-    { module: CreateTexture, props: { textureName: texture } },
+    sample,
     { module: FilterNoDataVal, props: { value: NODATA_SENTINEL } },
     { module: LinearRescale, props: { rescaleMin, rescaleMax } },
     {
@@ -176,15 +306,15 @@ export function buildSinglebandPipeline(
   ];
 }
 
-/// Render-time pipeline (3-band composite). Reads the RGBA texture directly:
-/// `CreateTexture` puts (R-band, G-band, B-band, 1) into `color`, then the
+/// Render-time pipeline (3-band composite). The first stage puts (R-band,
+/// G-band, B-band, 1) into `color`, from an RGBA texture or a band array; the
 /// nodata filter discards R-channel sentinel pixels and `LinearRescale`
 /// applies the same vmin/vmax to all three channels (shared rescale, R-only
 /// nodata).
-export function build3bandPipeline(texture: any): any[] {
+export function build3bandPipeline(sample: SampleStage): any[] {
   const [rescaleMin, rescaleMax] = stretchBounds();
   return [
-    { module: CreateTexture, props: { textureName: texture } },
+    sample,
     { module: FilterNoDataVal, props: { value: NODATA_SENTINEL } },
     { module: LinearRescale, props: { rescaleMin, rescaleMax } },
   ];

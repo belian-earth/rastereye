@@ -11,7 +11,7 @@ import type { Layer, UpdateParameters } from "@deck.gl/core";
 import { RasterLayer } from "@developmentseed/deck.gl-raster";
 import {
   buildBandTexture, buildRgbaBandsTexture,
-  buildSinglebandPipeline, build3bandPipeline, getColormapTexture,
+  buildSinglebandPipeline, build3bandPipeline, getColormapTexture, sampleTexture,
 } from "./gpu-pipeline";
 
 export interface StripLayerProps {
@@ -81,9 +81,9 @@ export class StripLayer extends CompositeLayer<StripLayerProps> {
     const { width, height, reprojectionFns, mode } = this.props;
     let renderPipeline: any[];
     if (mode === "3band") {
-      renderPipeline = build3bandPipeline(texture);
+      renderPipeline = build3bandPipeline(sampleTexture(texture));
     } else if (colormapTexture) {
-      renderPipeline = buildSinglebandPipeline(texture, colormapTexture);
+      renderPipeline = buildSinglebandPipeline(sampleTexture(texture), colormapTexture, texture.device);
     } else {
       return null;
     }

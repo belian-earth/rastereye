@@ -9,6 +9,9 @@ export interface Renderer {
   /// Full rebuild: regenerates per-band GPU textures. Use when the band
   /// selection or render mode changes.
   rebuild(): void;
+  /// True when a band change draws at once (the bands are already on the
+  /// GPU, or in memory), so the band slider can redraw as it moves.
+  instantBands: boolean;
 }
 
 let renderer: Renderer | null = null;
@@ -23,4 +26,8 @@ export function rerenderLayer(): void {
 
 export function rebuildLayer(): void {
   renderer?.rebuild();
+}
+
+export function bandsInstant(): boolean {
+  return renderer?.instantBands ?? false;
 }
